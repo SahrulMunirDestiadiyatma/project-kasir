@@ -372,44 +372,7 @@ export default function RekapHarianPage() {
 
   return (
     <main className="min-h-screen bg-[#f8fafc] text-slate-900">
-      {/* Sidebar */}
-      <aside
-        className={`fixed left-0 top-0 z-40 hidden h-screen border-r border-slate-200 bg-white shadow-sm transition-all duration-300 lg:block ${
-          sidebarOpen ? "w-28" : "w-0 overflow-hidden border-transparent"
-        }`}
-      >
-        <div className="flex h-full flex-col items-center py-8">
-          <div className="mb-10 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-2xl text-white shadow-lg shadow-blue-200">
-            □
-          </div>
-
-          <nav className="flex flex-1 flex-col items-center gap-6">
-            {visibleSidebarItems.map((item) => (
-              <Link
-                key={`${item.href}-${item.label}`}
-                href={item.href}
-                title={item.label}
-                className={`flex h-14 w-14 items-center justify-center rounded-2xl border text-xl transition ${
-                  item.active
-                    ? "border-blue-100 bg-blue-50 text-blue-600 shadow-sm"
-                    : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-blue-600"
-                }`}
-              >
-                {item.icon}
-              </Link>
-            ))}
-          </nav>
-
-          <button
-            onClick={() => setSidebarOpen(false)}
-            className="flex h-12 w-12 items-center justify-center rounded-2xl text-lg text-slate-500 hover:bg-slate-100"
-            title="Sembunyikan sidebar"
-          >
-            ‹
-          </button>
-        </div>
-      </aside>
-
+     
       {/* Tombol toggle sidebar untuk desktop saat sidebar tertutup */}
       {!sidebarOpen && (
         <button

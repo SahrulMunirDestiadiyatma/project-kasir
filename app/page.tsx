@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { supabase } from "../lib/supabase";
-
-type Role = "kasir" | "admin" | "owner";
 
 type AppUser = {
   id: number;
   full_name: string;
   username: string;
-  role: Role;
+  role: "kasir" | "admin" | "owner";
 };
 
 type Product = {
@@ -34,12 +32,7 @@ type CartItem = Product & {
   sauceOption: string;
   extras: ExtraItem[];
   unitPrice: number;
-};
-
-type TodaySummary = {
-  transactions: number;
-  itemsSold: number;
-  totalSales: number;
+  itemNote: string;
 };
 
 const sauceOptions = ["Sedang", "Pedas", "Manis"];
@@ -52,8 +45,7 @@ function formatRupiah(value: number) {
   }).format(value);
 }
 
-function generateOrderNumber(type: "Dine In" | "Take Away") {
-  const prefix = type === "Dine In" ? "DI" : "TA";
+function generateOrderNumber() {
   const date = new Date();
   const yy = date.getFullYear().toString().slice(-2);
   const mm = String(date.getMonth() + 1).padStart(2, "0");
@@ -61,8 +53,7 @@ function generateOrderNumber(type: "Dine In" | "Take Away") {
   const random = Math.floor(Math.random() * 1000)
     .toString()
     .padStart(3, "0");
-
-  return `${prefix}-${yy}${mm}${dd}-${random}`;
+  return `TA-${yy}${mm}${dd}-${random}`;
 }
 
 function normalizeText(value: string) {
@@ -75,7 +66,6 @@ function canUseSauce(product: Product) {
 
 function canUseExtras(product: Product) {
   const name = normalizeText(product.name);
-
   return (
     product.category !== "Add On" &&
     product.category !== "Minuman" &&
@@ -84,143 +74,68 @@ function canUseExtras(product: Product) {
   );
 }
 
-function getProductEmoji(product: Product) {
-  // Fallback tetap ada untuk placeholder gambar, tapi tidak akan ditampilkan sebagai emoji di UI karena kita menghapus emoji di tempat lain.
-  // Namun untuk konsistensi, kita gunakan teks sederhana.
-  const map: Record<string, string> = {
-    Kebab: "🌯",
-    Burger: "🍔",
-    Shawarma: "🌯",
-    Minuman: "🥤",
-    "Add On": "🍟",
-    Promo: "🔥",
-    default: "🍽️",
-  };
-  return map[product.category] || map.default;
-}
-
 export default function Home() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [paidAmount, setPaidAmount] = useState("");
   const [loading, setLoading] = useState(true);
-  const [userLoading, setUserLoading] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState("Semua Menu");
   const [searchQuery, setSearchQuery] = useState("");
-  const [orderType, setOrderType] = useState<"Dine In" | "Take Away">(
-    "Take Away"
-  );
-  const [orderNumber, setOrderNumber] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"cash" | "qris" | "debit">(
-    "cash"
-  );
-  const [todaySummary, setTodaySummary] = useState<TodaySummary>({
-    transactions: 0,
-    itemsSold: 0,
-    totalSales: 0,
-  });
+  const [selectedCategory, setSelectedCategory] = useState("Semua Menu");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedSauce, setSelectedSauce] = useState("Sedang");
   const [selectedExtraIds, setSelectedExtraIds] = useState<number[]>([]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [openNoteKeys, setOpenNoteKeys] = useState<string[]>([]);
+  const [generalNote, setGeneralNote] = useState("");
+  const [paymentMode, setPaymentMode] = useState<"cash" | "qris" | "split">("cash");
+  const [paidAmount, setPaidAmount] = useState("");
+  const [cashAmount, setCashAmount] = useState("");
+  const [qrisAmount, setQrisAmount] = useState("");
+  const [orderNumber, setOrderNumber] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerNameTouched, setCustomerNameTouched] = useState(false);
+
+  // State untuk modal pilihan cetak
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [lastTransactionId, setLastTransactionId] = useState<number | null>(null);
 
   const canManage = currentUser?.role === "admin" || currentUser?.role === "owner";
-  const isOwner = currentUser?.role === "owner";
-
-  const fetchCurrentUser = async () => {
-    setUserLoading(true);
-    const response = await fetch("/api/me");
-    if (!response.ok) {
-      window.location.href = "/login";
-      return null;
-    }
-    const user = (await response.json()) as AppUser;
-    setCurrentUser(user);
-    setUserLoading(false);
-    return user;
-  };
-
-  const fetchProducts = async () => {
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("products")
-      .select("*")
-      .eq("is_active", true)
-      .order("category", { ascending: true })
-      .order("name", { ascending: true });
-    if (error) {
-      alert("Gagal mengambil produk: " + error.message);
-      setLoading(false);
-      return;
-    }
-    setProducts(data || []);
-    setLoading(false);
-  };
-
-  const fetchTodaySummary = async (user: AppUser) => {
-    const startDate = new Date();
-    startDate.setHours(0, 0, 0, 0);
-    const endDate = new Date();
-    endDate.setHours(23, 59, 59, 999);
-
-    let query = supabase
-      .from("transactions")
-      .select("id,total,cashier_id,transaction_items(qty)")
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString());
-
-    if (user.role === "kasir") {
-      query = query.eq("cashier_id", user.id);
-    }
-
-    const { data, error } = await query;
-    if (error) {
-      setTodaySummary({ transactions: 0, itemsSold: 0, totalSales: 0 });
-      return;
-    }
-
-    const rows = data || [];
-    const totalSales = rows.reduce((sum, trx) => sum + Number(trx.total || 0), 0);
-    const itemsSold = rows.reduce((sum, trx) => {
-      const items = trx.transaction_items || [];
-      const itemQty = items.reduce((acc: number, item: { qty: number }) => acc + Number(item.qty || 0), 0);
-      return sum + itemQty;
-    }, 0);
-
-    setTodaySummary({
-      transactions: rows.length,
-      itemsSold,
-      totalSales,
-    });
-  };
 
   useEffect(() => {
     const init = async () => {
-      const user = await fetchCurrentUser();
-      await fetchProducts();
-      if (user) {
-        await fetchTodaySummary(user);
+      const userResponse = await fetch("/api/me");
+      if (userResponse.ok) {
+        const user = (await userResponse.json()) as AppUser;
+        setCurrentUser(user);
       }
+      const { data, error } = await supabase
+        .from("products")
+        .select("*")
+        .eq("is_active", true)
+        .order("category", { ascending: true })
+        .order("name", { ascending: true });
+      if (error) {
+        alert("Gagal mengambil produk: " + error.message);
+        setLoading(false);
+        return;
+      }
+      setProducts(data || []);
+      setLoading(false);
     };
     init();
   }, []);
 
   useEffect(() => {
-    setOrderNumber(generateOrderNumber(orderType));
-  }, [orderType]);
-
-  const closeProductOptions = () => {
-    setSelectedProduct(null);
-    setSelectedSauce("Sedang");
-    setSelectedExtraIds([]);
-  };
+    setOrderNumber(generateOrderNumber());
+  }, []);
 
   useEffect(() => {
     if (!selectedProduct) return;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeProductOptions();
+      if (event.key === "Escape") {
+        setSelectedProduct(null);
+        setSelectedSauce("Sedang");
+        setSelectedExtraIds([]);
+      }
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", handleEscape);
@@ -230,16 +145,11 @@ export default function Home() {
     };
   }, [selectedProduct]);
 
-  const categories = [
-    "Semua Menu",
-    ...Array.from(new Set(products.map((product) => product.category))),
-  ];
-
+  const categories = ["Semua Menu", ...Array.from(new Set(products.map((product) => product.category)))];
   const addOnProducts = products.filter((product) => product.category === "Add On");
 
   const filteredProducts = products.filter((product) => {
-    const matchCategory =
-      selectedCategory === "Semua Menu" || product.category === selectedCategory;
+    const matchCategory = selectedCategory === "Semua Menu" || product.category === selectedCategory;
     const keyword = searchQuery.toLowerCase();
     const matchSearch =
       searchQuery === "" ||
@@ -247,6 +157,33 @@ export default function Home() {
       product.description?.toLowerCase().includes(keyword);
     return matchCategory && matchSearch;
   });
+
+  const addConfiguredItem = (product: Product, sauceOption: string, extras: ExtraItem[]) => {
+    const extraIdsKey = extras.map((extra) => extra.id).sort((a, b) => a - b).join("-");
+    const cartKey = `${product.id}-${sauceOption || "tanpa-saus"}-${extraIdsKey || "no-extra"}`;
+    const extraTotal = extras.reduce((sum, extra) => sum + extra.price, 0);
+    const unitPrice = product.price + extraTotal;
+    setCart((prev) => {
+      const existing = prev.find((item) => item.cartKey === cartKey);
+      if (existing) {
+        return prev.map((item) =>
+          item.cartKey === cartKey ? { ...item, qty: item.qty + 1 } : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          ...product,
+          cartKey,
+          qty: 1,
+          sauceOption,
+          extras,
+          unitPrice,
+          itemNote: "",
+        },
+      ];
+    });
+  };
 
   const openProductOptions = (product: Product) => {
     if (!canUseSauce(product) && !canUseExtras(product)) {
@@ -264,41 +201,27 @@ export default function Home() {
     );
   };
 
-  const addConfiguredItem = (product: Product, sauceOption: string, extras: ExtraItem[]) => {
-    const extraIdsKey = extras.map((extra) => extra.id).sort((a, b) => a - b).join("-");
-    const sauceKey = sauceOption || "tanpa-saus";
-    const cartKey = `${product.id}-${sauceKey}-${extraIdsKey || "no-extra"}`;
-    const extraTotal = extras.reduce((sum, extra) => sum + extra.price, 0);
-    const unitPrice = product.price + extraTotal;
-
-    setCart((prev) => {
-      const existing = prev.find((item) => item.cartKey === cartKey);
-      if (existing) {
-        return prev.map((item) =>
-          item.cartKey === cartKey ? { ...item, qty: item.qty + 1 } : item
-        );
-      }
-      return [
-        ...prev,
-        {
-          ...product,
-          cartKey,
-          qty: 1,
-          sauceOption,
-          extras,
-          unitPrice,
-        },
-      ];
-    });
-  };
-
   const handleAddSelectedProduct = () => {
     if (!selectedProduct) return;
     const selectedExtras = addOnProducts
       .filter((extra) => selectedExtraIds.includes(extra.id))
       .map((extra) => ({ id: extra.id, name: extra.name, price: extra.price }));
     addConfiguredItem(selectedProduct, selectedSauce, selectedExtras);
-    closeProductOptions();
+    setSelectedProduct(null);
+    setSelectedSauce("Sedang");
+    setSelectedExtraIds([]);
+  };
+
+  const updateCartItemNote = (cartKey: string, note: string) => {
+    setCart((prev) =>
+      prev.map((item) => (item.cartKey === cartKey ? { ...item, itemNote: note } : item))
+    );
+  };
+
+  const toggleNoteBox = (cartKey: string) => {
+    setOpenNoteKeys((prev) =>
+      prev.includes(cartKey) ? prev.filter((key) => key !== cartKey) : [...prev, cartKey]
+    );
   };
 
   const increaseQty = (cartKey: string) => {
@@ -317,19 +240,44 @@ export default function Home() {
 
   const removeItem = (cartKey: string) => {
     setCart((prev) => prev.filter((item) => item.cartKey !== cartKey));
+    setOpenNoteKeys((prev) => prev.filter((key) => key !== cartKey));
   };
 
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
-  const total = subtotal;
-  const change = Number(paidAmount || 0) - total;
+  const effectivePaid =
+    paymentMode === "split"
+      ? Number(cashAmount || 0) + Number(qrisAmount || 0)
+      : Number(paidAmount || 0);
+  const change = effectivePaid - subtotal;
 
   const handleQuickPay = (amount: number) => {
+    if (paymentMode === "split") return;
     setPaidAmount(String(amount));
   };
 
-  const handleLogout = async () => {
-    await fetch("/api/logout", { method: "POST" });
-    window.location.href = "/login";
+  const applySplitEvenly = () => {
+    const half = Math.floor(subtotal / 2);
+    setCashAmount(String(half));
+    setQrisAmount(String(subtotal - half));
+  };
+
+  // Fungsi cetak via iframe (tanpa redirect)
+  const printViaIframe = (url: string) => {
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "absolute";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "none";
+    document.body.appendChild(iframe);
+    iframe.src = url;
+    iframe.onload = () => {
+      setTimeout(() => {
+        iframe.contentWindow?.print();
+        setTimeout(() => {
+          document.body.removeChild(iframe);
+        }, 1000);
+      }, 500);
+    };
   };
 
   const handleCheckout = async () => {
@@ -342,8 +290,13 @@ export default function Home() {
       alert("Keranjang masih kosong.");
       return;
     }
-    if (Number(paidAmount) < total) {
-      alert("Uang bayar kurang.");
+    if (!customerName.trim()) {
+      alert("Nama konsumen wajib diisi!");
+      setCustomerNameTouched(true);
+      return;
+    }
+    if (effectivePaid < subtotal) {
+      alert("Pembayaran belum mencukupi.");
       return;
     }
 
@@ -352,12 +305,26 @@ export default function Home() {
       .from("transactions")
       .insert({
         invoice_no: invoiceNo,
-        total: total,
-        paid_amount: Number(paidAmount),
+        total: subtotal,
+        paid_amount: effectivePaid,
         change_amount: change,
-        payment_method: paymentMethod,
+        payment_method: paymentMode,
         cashier_id: currentUser.id,
         cashier_name: currentUser.full_name,
+        general_note: generalNote,
+        customer_name: customerName.trim(),
+        cash_amount:
+          paymentMode === "split"
+            ? Number(cashAmount || 0)
+            : paymentMode === "cash"
+            ? Number(paidAmount || 0)
+            : 0,
+        qris_amount:
+          paymentMode === "split"
+            ? Number(qrisAmount || 0)
+            : paymentMode === "qris"
+            ? Number(paidAmount || 0)
+            : 0,
       })
       .select()
       .single();
@@ -376,7 +343,7 @@ export default function Home() {
       subtotal: item.unitPrice * item.qty,
       sauce_option: item.sauceOption || "",
       extras: item.extras,
-      notes: "",
+      notes: item.itemNote || "",
     }));
 
     const { error: itemsError } = await supabase.from("transaction_items").insert(items);
@@ -385,9 +352,40 @@ export default function Home() {
       return;
     }
 
+    // Bersihkan keranjang & form
     setCart([]);
     setPaidAmount("");
-    window.location.href = `/struk/${transaction.id}`;
+    setCashAmount("");
+    setQrisAmount("");
+    setGeneralNote("");
+    setCustomerName("");
+    setCustomerNameTouched(false);
+    // Simpan ID transaksi untuk cetak
+    setLastTransactionId(transaction.id);
+    // Tampilkan modal pilihan cetak
+    setShowPrintModal(true);
+  };
+
+  // Fungsi untuk mencetak sesuai opsi
+  const handlePrintOption = (option: "struk" | "dapur" | "both") => {
+    if (!lastTransactionId) return;
+    const strukUrl = `/struk/${lastTransactionId}`;
+    const dapurUrl = `/struk-kitchen/${lastTransactionId}`;
+    if (option === "struk") {
+      printViaIframe(strukUrl);
+    } else if (option === "dapur") {
+      printViaIframe(dapurUrl);
+    } else if (option === "both") {
+      printViaIframe(strukUrl);
+      // Beri jeda sedikit agar tidak bentrok
+      setTimeout(() => {
+        printViaIframe(dapurUrl);
+      }, 1000);
+    }
+    setShowPrintModal(false);
+    setLastTransactionId(null);
+    // Reset order number untuk transaksi baru
+    setOrderNumber(generateOrderNumber());
   };
 
   const selectedProductCanUseSauce = selectedProduct ? canUseSauce(selectedProduct) : false;
@@ -396,222 +394,66 @@ export default function Home() {
   const selectedExtraTotal = selectedExtras.reduce((sum, extra) => sum + extra.price, 0);
   const selectedProductTotal = selectedProduct ? selectedProduct.price + selectedExtraTotal : 0;
 
-  // Ikon minimalis (SVG sederhana)
-  const IconDashboard = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-    </svg>
-  );
-  const IconKasir = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-1.5 6M17 13l1.5 6M9 21h6M12 17v4" />
-    </svg>
-  );
-  const IconRiwayat = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-    </svg>
-  );
-  const IconProduk = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-    </svg>
-  );
-  const IconInvoice = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-    </svg>
-  );
-  const IconPegawai = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-    </svg>
-  );
-  const IconLogout = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-    </svg>
-  );
-  const IconUser = () => (
-    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-    </svg>
-  );
+  const customerNameInputClass = `mb-3 w-full rounded-lg border bg-white px-4 py-2.5 text-gray-800 outline-none placeholder:text-gray-400 focus:ring-1 focus:ring-blue-500 ${
+    customerNameTouched && !customerName.trim()
+      ? "border-red-500 focus:border-red-500"
+      : "border-gray-300 focus:border-blue-500"
+  }`;
 
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="flex flex-col lg:flex-row">
-        {/* Sidebar */}
-        <aside
-          className={`border-r border-gray-200 bg-white transition-all duration-300 lg:sticky lg:top-0 lg:min-h-screen ${
-            sidebarOpen ? "w-72 p-5" : "w-0 overflow-hidden p-0"
-          }`}
-        >
-          <div className="mb-8 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
-              {/* Logo minimalis */}
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-              </svg>
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-gray-800">Kebab Blasan 5</h1>
-              <p className="text-xs text-gray-500">Project Kasir POS</p>
-            </div>
-          </div>
-
-          {/* Menu Navigasi Utama */}
-          <nav className="mb-6 space-y-1">
-            <a
-              href="/rekap/harian"
-              className="flex items-center gap-3 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100"
-            >
-              <IconDashboard />
-              <span>Dashboard Analitycs</span>
-            </a>
-            <a
-              href="/"
-              className="flex items-center gap-3 rounded-lg bg-blue-50 px-3 py-2 text-blue-700"
-            >
-              <IconKasir />
-              <span>Kasir</span>
-            </a>
-            <a
-              href="/riwayat"
-              className="flex items-center gap-3 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100"
-            >
-              <IconRiwayat />
-              <span>Riwayat</span>
-            </a>
-            {canManage && (
+        <main className="flex-1 p-5 lg:p-6">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-3xl font-black text-gray-900">DAFTAR MENU</h1>
+            <div className="flex flex-wrap gap-3">
               <a
-                href="/produk"
-                className="flex items-center gap-3 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100"
+                href="/rekap/harian"
+                className="rounded-xl bg-white px-4 py-3 font-bold text-gray-800 shadow-sm hover:bg-gray-50"
               >
-                <IconProduk />
-                <span>Produk</span>
+                Dashboard Analytics
               </a>
-            )}
-            {canManage && (
               <a
-                href="/pengaturan/invoice"
-                className="flex items-center gap-3 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100"
+                href="/riwayat"
+                className="rounded-xl bg-white px-4 py-3 font-bold text-gray-800 shadow-sm hover:bg-gray-50"
               >
-                <IconInvoice />
-                <span>Pengaturan Invoice</span>
+                Riwayat
               </a>
-            )}
-            {isOwner && (
-              <a
-                href="/pengaturan/pegawai"
-                className="flex items-center gap-3 rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100"
-              >
-                <IconPegawai />
-                <span>Pegawai</span>
-              </a>
-            )}
-          </nav>
-
-          {/* Ringkasan Hari Ini */}
-          <div className="rounded-xl bg-gray-50 p-4 mb-4">
-            <h3 className="mb-3 text-sm font-semibold text-gray-700">Ringkasan Hari Ini</h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Transaksi</span>
-                <span className="font-semibold text-gray-800">{todaySummary.transactions}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Item Terjual</span>
-                <span className="font-semibold text-gray-800">{todaySummary.itemsSold}</span>
-              </div>
-              <div className="flex justify-between border-t border-gray-200 pt-2">
-                <span className="text-gray-500">Total Penjualan</span>
-                <span className="font-bold text-blue-600">{formatRupiah(todaySummary.totalSales)}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Dropdown Akun di bagian bawah sidebar */}
-          <div className="mt-auto pt-4 border-t border-gray-200">
-            <div className="relative">
-              <button
-                onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-gray-700 hover:bg-gray-100"
-              >
-                <div className="flex items-center gap-3">
-                  <IconUser />
-                  <span className="text-sm font-medium">
-                    {userLoading ? "Memuat..." : currentUser?.full_name || "Akun"}
-                  </span>
-                </div>
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-              {userDropdownOpen && (
-                <div className="absolute bottom-full left-0 right-0 mb-2 rounded-lg border border-gray-200 bg-white shadow-lg">
-                  <div className="p-3 border-b border-gray-100">
-                    <p className="text-sm font-semibold text-gray-800">{currentUser?.full_name}</p>
-                    <p className="text-xs text-gray-500 uppercase">{currentUser?.role}</p>
-                  </div>
-                  <button
-                    onClick={handleLogout}
-                    className="flex w-full items-center gap-3 rounded-b-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50"
-                  >
-                    <IconLogout />
-                    <span>Logout</span>
-                  </button>
-                </div>
+              {canManage && (
+                <a
+                  href="/produk"
+                  className="rounded-xl bg-white px-4 py-3 font-bold text-gray-800 shadow-sm hover:bg-gray-50"
+                >
+                  Produk
+                </a>
               )}
             </div>
           </div>
-        </aside>
 
-        {/* Main Content */}
-        <main className="flex-1 p-5 lg:p-6">
-          {/* Header dengan search, kategori dropdown, dan tombol toggle sidebar */}
           <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-1 items-center gap-2">
-              <button
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="rounded-lg p-2 text-gray-600 hover:bg-gray-100 lg:mr-2"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h7" />
-                </svg>
-              </button>
-              <div className="relative flex-1">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                  </svg>
-                </span>
-                <input
-                  type="text"
-                  placeholder="Cari menu (nama atau deskripsi)..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full rounded-xl border border-gray-300 bg-white py-3 pl-11 pr-4 text-gray-800 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
+            <div className="relative flex-1">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">🔎</span>
+              <input
+                type="text"
+                placeholder="Cari menu (nama atau deskripsi)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 bg-white py-3 pl-11 pr-4 text-gray-800 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
             </div>
-
-            <div className="flex items-center gap-3">
-              <select
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                className="rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 focus:border-blue-500 focus:outline-none"
-              >
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 focus:border-blue-500 focus:outline-none"
+            >
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Product Grid */}
           {loading ? (
             <div className="flex h-96 items-center justify-center">
               <div className="flex flex-col items-center gap-3">
@@ -620,36 +462,24 @@ export default function Home() {
               </div>
             </div>
           ) : (
-            <div
-              className={`grid gap-5 ${
-                sidebarOpen
-                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-                  : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-              }`}
-            >
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
               {filteredProducts.map((product) => (
                 <button
                   key={product.id}
                   onClick={() => openProductOptions(product)}
-                  className="group relative overflow-hidden rounded-xl border border-gray-200 bg-white text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
+                  className="group overflow-hidden rounded-2xl border border-gray-200 bg-white text-left shadow-sm transition hover:-translate-y-1 hover:shadow-lg"
                 >
-                  <div className="relative h-40 w-full overflow-hidden bg-gray-100">
+                  <div className="h-40 w-full overflow-hidden bg-gray-100">
                     {product.image_url ? (
                       <img
                         src={product.image_url}
                         alt={product.name}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        className="h-full w-full object-cover transition group-hover:scale-105"
                       />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center text-5xl text-gray-400">
-                        {/* Placeholder tanpa emoji, gunakan teks sederhana */}
-                        <span className="text-4xl">🍽️</span>
+                      <div className="flex h-full w-full items-center justify-center text-4xl text-gray-400">
+                        🍽️
                       </div>
-                    )}
-                    {product.category === "Promo" && (
-                      <span className="absolute left-2 top-2 rounded-full bg-blue-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                        Promo
-                      </span>
                     )}
                   </div>
                   <div className="p-4">
@@ -667,9 +497,7 @@ export default function Home() {
                         {formatRupiah(product.price)}
                       </span>
                       <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white transition group-hover:bg-blue-700">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                        </svg>
+                        +
                       </div>
                     </div>
                   </div>
@@ -679,31 +507,7 @@ export default function Home() {
           )}
         </main>
 
-        {/* Cart Panel (kanan) */}
         <aside className="w-full border-l border-gray-200 bg-white p-5 lg:sticky lg:top-0 lg:h-screen lg:w-96 lg:overflow-y-auto">
-          <div className="mb-5 flex gap-3 rounded-xl bg-gray-100 p-1">
-            <button
-              onClick={() => setOrderType("Take Away")}
-              className={`flex-1 rounded-lg py-2 text-center font-semibold transition ${
-                orderType === "Take Away"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-gray-600 hover:text-gray-800"
-              }`}
-            >
-              Take Away
-            </button>
-            <button
-              onClick={() => setOrderType("Dine In")}
-              className={`flex-1 rounded-lg py-2 text-center font-semibold transition ${
-                orderType === "Dine In"
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-gray-600 hover:text-gray-800"
-              }`}
-            >
-              Dine In
-            </button>
-          </div>
-
           <div className="mb-5 rounded-xl bg-gray-50 p-3 text-center">
             <p className="text-xs text-gray-500">No. Pesanan</p>
             <p className="font-mono text-lg font-bold tracking-wider text-blue-600">
@@ -718,26 +522,17 @@ export default function Home() {
             </span>
           </div>
 
-          <div className="max-h-[320px] space-y-3 overflow-y-auto pr-1">
+          <div className="max-h-[300px] space-y-3 overflow-y-auto pr-1">
             {cart.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-xl bg-gray-50 py-10 text-center">
-                <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-1.5 6M17 13l1.5 6M9 21h6M12 17v4" />
-                </svg>
-                <p className="text-sm text-gray-500">Keranjang kosong</p>
-                <p className="text-xs text-gray-400">Klik menu untuk menambah</p>
+              <div className="rounded-xl bg-gray-50 p-6 text-center text-sm text-gray-500">
+                Keranjang kosong
               </div>
             ) : (
-              cart.map((item) => (
-                <div key={item.cartKey} className="flex items-start gap-3 rounded-xl bg-gray-50 p-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gray-200 text-lg text-gray-700">
-                    {/* Placeholder tanpa emoji */}
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                    </svg>
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-start justify-between">
+              cart.map((item) => {
+                const noteOpen = openNoteKeys.includes(item.cartKey);
+                return (
+                  <div key={item.cartKey} className="rounded-xl bg-gray-50 p-3">
+                    <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="font-medium text-gray-800">{item.name}</p>
                         {item.sauceOption && (
@@ -753,14 +548,18 @@ export default function Home() {
                             </span>
                           </p>
                         )}
-                        <p className="mt-1 text-xs text-blue-600">{formatRupiah(item.unitPrice)}</p>
+                        <p className="mt-1 text-xs text-blue-600">
+                          {formatRupiah(item.unitPrice)}
+                        </p>
                       </div>
-                      <button onClick={() => removeItem(item.cartKey)} className="text-red-500 transition hover:text-red-700">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                        </svg>
+                      <button
+                        onClick={() => removeItem(item.cartKey)}
+                        className="text-red-500 hover:text-red-700"
+                      >
+                        ×
                       </button>
                     </div>
+
                     <div className="mt-2 flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <button
@@ -777,67 +576,149 @@ export default function Home() {
                           +
                         </button>
                       </div>
-                      <span className="font-semibold text-gray-800">
-                        {formatRupiah(item.unitPrice * item.qty)}
-                      </span>
+                      <button
+                        onClick={() => toggleNoteBox(item.cartKey)}
+                        className="rounded-md border border-gray-300 bg-white px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                      >
+                        Catatan
+                      </button>
                     </div>
+
+                    {noteOpen && (
+                      <textarea
+                        value={item.itemNote}
+                        onChange={(e) => updateCartItemNote(item.cartKey, e.target.value)}
+                        placeholder="Catatan item..."
+                        className="mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                        rows={2}
+                      />
+                    )}
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 
-          <div className="mt-5 border-t border-gray-200 pt-4">
+          <div className="mt-4 border-t border-gray-200 pt-4">
             <div className="mb-2 flex justify-between text-sm">
               <span className="text-gray-500">Subtotal</span>
               <span className="text-gray-800">{formatRupiah(subtotal)}</span>
             </div>
             <div className="mb-4 flex justify-between text-2xl font-bold">
               <span className="text-gray-800">Total</span>
-              <span className="text-blue-600">{formatRupiah(total)}</span>
+              <span className="text-blue-600">{formatRupiah(subtotal)}</span>
             </div>
+
+            <label className="mb-1 block text-sm font-medium text-gray-700">
+              Keterangan umum
+            </label>
+            <textarea
+              value={generalNote}
+              onChange={(e) => setGeneralNote(e.target.value)}
+              placeholder="Catatan umum untuk pesanan ini..."
+              className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-800 outline-none placeholder:text-gray-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              rows={3}
+            />
+
+            <label className="mb-1 block text-sm font-medium text-gray-700">
+              Nama Konsumen <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              value={customerName}
+              onChange={(e) => {
+                setCustomerName(e.target.value);
+                if (customerNameTouched && e.target.value.trim()) {
+                  setCustomerNameTouched(false);
+                }
+              }}
+              onBlur={() => setCustomerNameTouched(true)}
+              placeholder="Masukkan nama pelanggan"
+              className={customerNameInputClass}
+            />
+            {customerNameTouched && !customerName.trim() && (
+              <p className="mt-1 text-xs text-red-500">Nama konsumen wajib diisi</p>
+            )}
 
             <div className="mb-3">
               <p className="mb-2 text-xs font-semibold text-gray-500">METODE PEMBAYARAN</p>
-              <div className="flex gap-2">
-                {(["cash", "qris", "debit"] as const).map((method) => (
+              <div className="grid grid-cols-3 gap-2">
+                {(["cash", "qris", "split"] as const).map((method) => (
                   <button
                     key={method}
-                    onClick={() => setPaymentMethod(method)}
-                    className={`flex-1 rounded-lg py-2 text-sm font-medium transition ${
-                      paymentMethod === method
+                    onClick={() => setPaymentMode(method)}
+                    className={`rounded-lg py-2 text-sm font-medium transition ${
+                      paymentMode === method
                         ? "bg-blue-600 text-white"
                         : "border border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
                     }`}
                   >
                     {method === "cash" && "Cash"}
                     {method === "qris" && "QRIS"}
-                    {method === "debit" && "Debit"}
+                    {method === "split" && "Split Bill"}
                   </button>
                 ))}
               </div>
             </div>
 
-            <label className="mb-1 block text-sm font-medium text-gray-700">Uang Bayar</label>
-            <input
-              type="number"
-              value={paidAmount}
-              onChange={(e) => setPaidAmount(e.target.value)}
-              placeholder="Masukkan nominal"
-              className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-800 outline-none placeholder:text-gray-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-            />
-
-            <div className="mb-3 grid grid-cols-3 gap-2">
-              {[20000, 50000, 100000].map((amount) => (
+            {paymentMode === "split" ? (
+              <div className="mb-3 space-y-3 rounded-xl bg-gray-50 p-3">
                 <button
-                  key={amount}
-                  onClick={() => handleQuickPay(amount)}
-                  className="rounded-lg border border-gray-300 bg-white py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+                  onClick={applySplitEvenly}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold hover:bg-gray-50"
                 >
-                  {formatRupiah(amount)}
+                  Bagi 50:50
                 </button>
-              ))}
-            </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-600">
+                    Cash
+                  </label>
+                  <input
+                    type="number"
+                    value={cashAmount}
+                    onChange={(e) => setCashAmount(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 outline-none focus:border-blue-500"
+                    placeholder="Nominal cash"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-600">
+                    QRIS
+                  </label>
+                  <input
+                    type="number"
+                    value={qrisAmount}
+                    onChange={(e) => setQrisAmount(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 outline-none focus:border-blue-500"
+                    placeholder="Nominal QRIS"
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <label className="mb-1 block text-sm font-medium text-gray-700">
+                  Uang Bayar
+                </label>
+                <input
+                  type="number"
+                  value={paidAmount}
+                  onChange={(e) => setPaidAmount(e.target.value)}
+                  placeholder="Masukkan nominal"
+                  className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-800 outline-none placeholder:text-gray-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+                <div className="mb-3 grid grid-cols-3 gap-2">
+                  {[20000, 50000, 100000].map((amount) => (
+                    <button
+                      key={amount}
+                      onClick={() => handleQuickPay(amount)}
+                      className="rounded-lg border border-gray-300 bg-white py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+                    >
+                      {formatRupiah(amount)}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             <div className="mb-4 flex justify-between rounded-lg bg-gray-50 p-3">
               <span className="text-gray-600">Kembalian</span>
@@ -857,10 +738,53 @@ export default function Home() {
         </aside>
       </div>
 
-      {/* Modal Pilihan Saus dan Extra */}
+      {/* Modal Popup Pilihan Cetak */}
+      {showPrintModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <h3 className="mb-4 text-xl font-bold text-gray-800">Pilih Cetak</h3>
+            <div className="flex flex-col gap-3">
+              <button
+                onClick={() => handlePrintOption("both")}
+                className="rounded-lg bg-blue-600 py-3 font-semibold text-white hover:bg-blue-700"
+              >
+                Cetak 1 Struk + 1 Dapur
+              </button>
+              <button
+                onClick={() => handlePrintOption("dapur")}
+                className="rounded-lg bg-orange-500 py-3 font-semibold text-white hover:bg-orange-600"
+              >
+                Cetak 1 Order (Dapur)
+              </button>
+              <button
+                onClick={() => handlePrintOption("struk")}
+                className="rounded-lg bg-green-600 py-3 font-semibold text-white hover:bg-green-700"
+              >
+                Cetak 1 Struk (Pelanggan)
+              </button>
+              <button
+                onClick={() => {
+                  setShowPrintModal(false);
+                  setLastTransactionId(null);
+                  setOrderNumber(generateOrderNumber());
+                }}
+                className="rounded-lg border border-gray-300 bg-white py-3 font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Cetak Nanti
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal pilihan produk */}
       {selectedProduct && (
         <div
-          onClick={closeProductOptions}
+          onClick={() => {
+            setSelectedProduct(null);
+            setSelectedSauce("Sedang");
+            setSelectedExtraIds([]);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
           <div
@@ -869,34 +793,46 @@ export default function Home() {
           >
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-blue-600">Atur Pesanan</p>
-                <h2 className="mt-1 text-2xl font-black text-gray-800">{selectedProduct.name}</h2>
+                <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
+                  Atur Pesanan
+                </p>
+                <h2 className="mt-1 text-2xl font-black text-gray-800">
+                  {selectedProduct.name}
+                </h2>
                 <p className="mt-1 text-sm text-gray-500">
                   {selectedProduct.description || "Pilih opsi pesanan."}
                 </p>
               </div>
               <button
-                onClick={closeProductOptions}
+                onClick={() => {
+                  setSelectedProduct(null);
+                  setSelectedSauce("Sedang");
+                  setSelectedExtraIds([]);
+                }}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 hover:bg-gray-200"
               >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
+                ×
               </button>
             </div>
 
             <div className="mb-5 rounded-xl bg-gray-50 p-4">
               <div className="flex justify-between">
                 <span className="text-gray-600">Harga menu</span>
-                <span className="font-bold text-gray-800">{formatRupiah(selectedProduct.price)}</span>
+                <span className="font-bold text-gray-800">
+                  {formatRupiah(selectedProduct.price)}
+                </span>
               </div>
               <div className="mt-2 flex justify-between">
                 <span className="text-gray-600">Extra</span>
-                <span className="font-bold text-gray-800">{formatRupiah(selectedExtraTotal)}</span>
+                <span className="font-bold text-gray-800">
+                  {formatRupiah(selectedExtraTotal)}
+                </span>
               </div>
               <div className="mt-3 flex justify-between border-t border-gray-200 pt-3 text-lg">
                 <span className="font-bold text-gray-800">Total per item</span>
-                <span className="font-black text-blue-600">{formatRupiah(selectedProductTotal)}</span>
+                <span className="font-black text-blue-600">
+                  {formatRupiah(selectedProductTotal)}
+                </span>
               </div>
             </div>
 
@@ -943,7 +879,9 @@ export default function Home() {
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="font-bold text-gray-800">{extra.name}</p>
-                            <p className="text-sm text-blue-600">{formatRupiah(extra.price)}</p>
+                            <p className="text-sm text-blue-600">
+                              {formatRupiah(extra.price)}
+                            </p>
                           </div>
                           <span
                             className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${
