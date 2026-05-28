@@ -30,8 +30,15 @@ type Transaction = {
   change_amount: number;
   payment_method: string;
   created_at: string;
+  order_source?: string | null;
+  order_status?: string | null;
+  delivery_method?: string | null;
   customer_name?: string | null;
-  general_note?: string | null;
+  customer_phone?: string | null;
+  customer_city?: string | null;
+  customer_district?: string | null;
+  customer_detail_address?: string | null;
+  customer_note?: string | null;
   transaction_items: TransactionItem[];
 };
 
@@ -49,7 +56,10 @@ function formatDate(value: string) {
     timeStyle: "short",
   });
 }
-
+const BRAND_NAME = "Kebab Blasan 5";
+const BRAND_TAGLINE = "Juaranya Kebab Nusantara";
+const OFFICIAL_WHATSAPP = "085955114644";
+const RAFFLE_QR_IMAGE = "/qr-undian.jpeg";
 export default function StrukPage() {
   const params = useParams();
   const id = params.id as string;
@@ -100,6 +110,9 @@ export default function StrukPage() {
       </main>
     );
   }
+
+  const isOnlineOrder = transaction.order_source === "online";
+const deliveryMethod = transaction.delivery_method || "PICKUP";
 
   return (
     <main className="min-h-screen bg-slate-100 p-6 print:bg-white print:p-0">
@@ -156,11 +169,26 @@ export default function StrukPage() {
             }
           `}</style>
 
-          {/* Header */}
-          <div className="border-b border-dashed pb-3 text-center">
-            <h1 className="text-xl font-bold text-slate-900">KEBAB HOUSE</h1>
-            <p className="text-xs text-slate-500">Struk Pembayaran</p>
-          </div>
+         {/* Header */}
+<div className="border-b border-dashed pb-3 text-center">
+  <h1 className="text-xl font-bold text-slate-900">{BRAND_NAME}</h1>
+
+  <p className="mt-0.5 text-xs font-medium text-slate-700">
+    {BRAND_TAGLINE}
+  </p>
+
+  <p className="mt-0.5 text-xs text-slate-500">
+    WA Official: {OFFICIAL_WHATSAPP}
+  </p>
+
+  <p className="mt-1 text-xs text-slate-500">Struk Pembayaran</p>
+
+  {isOnlineOrder && (
+  <p className="mt-3 rounded-lg bg-slate-900 px-3 py-2 text-sm font-black text-white">
+    PESANAN ONLINE
+  </p>
+)}
+</div>
 
           {/* Info transaksi */}
           <div className="border-b border-dashed py-3 text-xs">
@@ -175,6 +203,42 @@ export default function StrukPage() {
             <div className="mt-1 flex justify-between gap-4">
               <span>Metode</span>
               <span className="uppercase">{transaction.payment_method}</span>
+              {isOnlineOrder && (
+  <>
+    <div className="mt-2 flex justify-between gap-4">
+      <span>Pengiriman</span>
+      <span className="font-semibold">{deliveryMethod}</span>
+    </div>
+
+    <div className="mt-2 flex justify-between gap-4">
+      <span>Konsumen</span>
+      <span className="text-right font-semibold">
+        {transaction.customer_name || "-"}
+      </span>
+    </div>
+
+    <div className="mt-2 flex justify-between gap-4">
+      <span>WA</span>
+      <span className="text-right">
+        {transaction.customer_phone || "-"}
+      </span>
+    </div>
+  </>
+)}
+{isOnlineOrder && deliveryMethod === "KURIR" && (
+  <div className="border-b border-dashed py-4 text-sm">
+    <p className="font-bold text-slate-900">Alamat Pengiriman</p>
+
+    <p className="mt-1 text-slate-700">
+      {transaction.customer_detail_address || "-"}
+    </p>
+
+    <p className="text-slate-500">
+      {transaction.customer_district || "-"},{" "}
+      {transaction.customer_city || "-"}
+    </p>
+  </div>
+)}
             </div>
             {/* Nama Konsumen */}
             {transaction.customer_name && (
@@ -236,6 +300,14 @@ export default function StrukPage() {
                 </div>
               );
             })}
+            {isOnlineOrder && transaction.customer_note && (
+  <div className="border-b border-dashed py-4 text-sm">
+    <p className="font-bold text-slate-900">Catatan Pesanan</p>
+    <p className="mt-1 rounded-lg bg-slate-50 p-2 text-slate-700">
+      {transaction.customer_note}
+    </p>
+  </div>
+)}
           </div>
 
           {/* Ringkasan Pembayaran */}
@@ -255,10 +327,25 @@ export default function StrukPage() {
           </div>
 
           {/* Footer */}
-          <div className="pt-3 text-center text-xs text-slate-500">
-            <p>Terima kasih sudah berbelanja.</p>
-            <p>Silakan datang kembali.</p>
-          </div>
+<div className="pt-3 text-center text-xs text-slate-500">
+  <p className="font-medium text-slate-700">
+    Selamat! kamu mendapatkan 1 kupon undian, scan QR berikut ini
+    untuk ikut undiannya.
+  </p>
+
+  <div className="mt-3 flex justify-center">
+    <img
+      src={RAFFLE_QR_IMAGE}
+      alt="QR Undian Kebab Blasan 5"
+      className="h-28 w-28 rounded-md border border-slate-200 p-1"
+    />
+  </div>
+
+  <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+    Pemenang hadiah undian akan diumumkan pada tanggal 30 Juni 2026
+    di live instagram @kebab_blasan5.
+  </p>
+</div>
         </section>
       </div>
     </main>

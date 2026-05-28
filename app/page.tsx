@@ -462,48 +462,55 @@ export default function Home() {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
-              {filteredProducts.map((product) => (
-                <button
-                  key={product.id}
-                  onClick={() => openProductOptions(product)}
-                  className="group overflow-hidden rounded-2xl border border-gray-200 bg-white text-left shadow-sm transition hover:-translate-y-1 hover:shadow-lg"
-                >
-                  <div className="h-40 w-full overflow-hidden bg-gray-100">
-                    {product.image_url ? (
-                      <img
-                        src={product.image_url}
-                        alt={product.name}
-                        className="h-full w-full object-cover transition group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-4xl text-gray-400">
-                        🍽️
-                      </div>
-                    )}
-                  </div>
-                  <div className="p-4">
-                    <div className="mb-1 flex items-start justify-between gap-2">
-                      <h3 className="font-bold text-gray-800">{product.name}</h3>
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] text-gray-600">
-                        {product.category}
-                      </span>
-                    </div>
-                    <p className="mb-3 line-clamp-2 text-xs text-gray-500">
-                      {product.description || "Nikmati kelezatan menu spesial kami"}
-                    </p>
-                    <div className="flex items-center justify-between">
-                      <span className="text-lg font-extrabold text-blue-600">
-                        {formatRupiah(product.price)}
-                      </span>
-                      <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white transition group-hover:bg-blue-700">
-                        +
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 min-[1180px]:grid-cols-5">
+  {filteredProducts.map((product) => (
+    <button
+      key={product.id}
+      onClick={() => openProductOptions(product)}
+      className="group flex h-[330px] w-full flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white text-left shadow-sm transition hover:-translate-y-1 hover:shadow-lg"
+    >
+      <div className="h-[130px] w-full shrink-0 overflow-hidden bg-gray-100">
+        {product.image_url ? (
+          <img
+            src={product.image_url}
+            alt={product.name}
+            className="h-full w-full object-cover object-center transition group-hover:scale-105"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-4xl text-gray-400">
+            🍽️
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-1 flex-col p-3">
+        <div className="mb-2 flex items-start justify-between gap-2">
+          <h3 className="line-clamp-2 min-h-[40px] flex-1 text-sm font-bold leading-5 text-gray-800">
+            {product.name}
+          </h3>
+
+          <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] text-gray-600">
+            {product.category}
+          </span>
+        </div>
+
+        <p className="line-clamp-2 min-h-[34px] text-xs leading-4 text-gray-500">
+          {product.description || "Nikmati kelezatan menu spesial kami"}
+        </p>
+
+        <div className="mt-auto flex items-center justify-between pt-3">
+          <span className="text-base font-extrabold text-blue-600">
+            {formatRupiah(product.price)}
+          </span>
+
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-base font-black text-white transition group-hover:bg-blue-700">
+            +
+          </div>
+        </div>
+      </div>
+    </button>
+  ))}
+</div>
           )}
         </main>
 

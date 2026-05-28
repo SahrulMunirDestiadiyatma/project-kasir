@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "../../../lib/supabase";
 
@@ -24,19 +25,23 @@ type TransactionItem = {
 type Transaction = {
   id: number;
   invoice_no: string;
-  created_at: string;
+  total: number;
+  payment_method: string;
+  delivery_method?: string | null;
+  order_source?: string | null;
+  order_status?: string | null;
   customer_name?: string | null;
+  customer_phone?: string | null;
+  customer_city?: string | null;
+  customer_district?: string | null;
+  customer_detail_address?: string | null;
+  customer_note?: string | null;
   general_note?: string | null;
+  order_note?: string | null;
+  note?: string | null;
+  created_at: string;
   transaction_items: TransactionItem[];
 };
-
-function formatRupiah(value: number) {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    minimumFractionDigits: 0,
-  }).format(value);
-}
 
 function formatDate(value: string) {
   return new Date(value).toLocaleString("id-ID", {
@@ -45,7 +50,20 @@ function formatDate(value: string) {
   });
 }
 
-export default function KitchenStrukPage() {
+function getGeneralNote(transaction: Transaction) {
+  const noteCandidates = [
+    transaction.customer_note,
+    transaction.general_note,
+    transaction.order_note,
+    transaction.note,
+  ];
+
+  const note = noteCandidates.find((item) => item && item.trim());
+
+  return note?.trim() || "";
+}
+
+export default function KitchenReceiptPage() {
   const params = useParams();
   const id = params.id as string;
 
@@ -54,6 +72,7 @@ export default function KitchenStrukPage() {
 
   const fetchTransaction = async () => {
     setLoading(true);
+
     const { data, error } = await supabase
       .from("transactions")
       .select("*, transaction_items(*)")
@@ -61,13 +80,12 @@ export default function KitchenStrukPage() {
       .single();
 
     if (error) {
-      console.error("Error:", error);
-      alert("Gagal mengambil pesanan: " + error.message);
+      alert("Gagal mengambil struk dapur: " + error.message);
       setLoading(false);
       return;
     }
 
-    setTransaction(data);
+    setTransaction(data as Transaction);
     setLoading(false);
   };
 
@@ -79,130 +97,166 @@ export default function KitchenStrukPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-100 p-6">
-        <div className="mx-auto max-w-md rounded-2xl bg-white p-6 text-center">
-          Memuat pesanan...
+      <main className="min-h-screen bg-slate-100 p-6">
+        <div className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-sm">
+          Memuat struk dapur...
         </div>
-      </div>
+      </main>
     );
   }
 
   if (!transaction) {
     return (
-      <div className="min-h-screen bg-slate-100 p-6">
-        <div className="mx-auto max-w-md rounded-2xl bg-white p-6 text-center">
-          Pesanan tidak ditemukan.
+      <main className="min-h-screen bg-slate-100 p-6">
+        <div className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-sm">
+          Struk dapur tidak ditemukan.
         </div>
-      </div>
+      </main>
     );
   }
+
+  const isOnlineOrder = transaction.order_source === "online";
+  const deliveryMethod = transaction.delivery_method || "PICKUP";
+  const generalNote = getGeneralNote(transaction);
 
   return (
     <main className="min-h-screen bg-slate-100 p-6 print:bg-white print:p-0">
       <div className="mx-auto max-w-md">
-        {/* Tombol cetak (hanya di layar) */}
-        <div className="mb-4 flex justify-center print:hidden">
+        <div className="mb-4 flex gap-3 print:hidden">
+          <Link
+            href="/pesanan-online"
+            className="rounded-xl bg-white px-4 py-3 font-bold text-slate-800 shadow-sm"
+          >
+            Pesanan Online
+          </Link>
+
           <button
             onClick={() => window.print()}
-            className="rounded-xl bg-orange-500 px-6 py-3 font-bold text-white shadow hover:bg-orange-600"
+            className="rounded-xl bg-red-600 px-4 py-3 font-bold text-white shadow-sm hover:bg-red-500"
           >
-            🖨️ Cetak ke Dapur
+            Cetak Dapur
           </button>
         </div>
 
-        {/* Konten struk (ukuran 80mm saat print) */}
-        <section className="rounded-2xl bg-white p-4 shadow-sm print:rounded-none print:shadow-none print:p-3">
-          <style jsx global>{`
-            @media print {
-              body {
-                margin: 0;
-                padding: 0;
-                background: white;
-              }
-              main {
-                max-width: 80mm;
-                margin: 0 auto;
-                font-size: 12px;
-              }
-              .rounded-2xl {
-                border-radius: 0 !important;
-              }
-              .shadow-sm {
-                box-shadow: none !important;
-              }
-            }
-          `}</style>
+        <section className="rounded-2xl bg-white p-6 shadow-sm print:rounded-none print:shadow-none">
+          <div className="border-b border-dashed pb-4 text-center">
+            <h1 className="text-2xl font-black text-slate-900">
+              STRUK DAPUR
+            </h1>
 
-          {/* Header */}
-          <div className="border-b border-dashed pb-3 text-center">
-            <h1 className="text-2xl font-black text-slate-900">KEBAB HOUSE</h1>
-            <p className="text-sm font-semibold text-slate-700">PESANAN DAPUR</p>
-            <p className="mt-1 text-xs text-slate-500">{formatDate(transaction.created_at)}</p>
-            <p className="text-xs font-mono text-slate-500">{transaction.invoice_no}</p>
+            <p className="mt-1 text-sm font-bold text-slate-700">
+              Kebab Blasan 5
+            </p>
+
+            {isOnlineOrder && (
+              <p className="mt-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-black text-white">
+                PESANAN ONLINE
+              </p>
+            )}
           </div>
 
-          {/* Nama Konsumen */}
-          {transaction.customer_name && (
-            <div className="border-b border-dashed py-3">
-              <p className="text-sm font-bold text-slate-800">Konsumen:</p>
-              <p className="text-base font-semibold text-slate-900">{transaction.customer_name}</p>
+          <div className="border-b border-dashed py-4 text-sm">
+            <div className="flex justify-between gap-4">
+              <span>No Invoice</span>
+              <span className="text-right font-bold">
+                {transaction.invoice_no}
+              </span>
+            </div>
+
+            <div className="mt-2 flex justify-between gap-4">
+              <span>Tanggal</span>
+              <span className="text-right">
+                {formatDate(transaction.created_at)}
+              </span>
+            </div>
+
+            <div className="mt-2 flex justify-between gap-4">
+              <span>Pengiriman</span>
+              <span className="font-bold">{deliveryMethod}</span>
+            </div>
+
+            {transaction.customer_name && (
+              <div className="mt-2 flex justify-between gap-4">
+                <span>Konsumen</span>
+                <span className="text-right font-bold">
+                  {transaction.customer_name}
+                </span>
+              </div>
+            )}
+
+            {transaction.customer_phone && (
+              <div className="mt-2 flex justify-between gap-4">
+                <span>WA</span>
+                <span className="text-right">{transaction.customer_phone}</span>
+              </div>
+            )}
+          </div>
+
+          {deliveryMethod === "KURIR" && (
+            <div className="border-b border-dashed py-4 text-sm">
+              <p className="font-black text-slate-900">Alamat Kurir</p>
+              <p className="mt-1 text-slate-700">
+                {transaction.customer_detail_address || "-"}
+              </p>
+              <p className="text-slate-600">
+                {transaction.customer_district || "-"},{" "}
+                {transaction.customer_city || "-"}
+              </p>
             </div>
           )}
 
-          {/* Catatan Umum */}
-          {transaction.general_note && (
-            <div className="border-b border-dashed py-3">
-              <p className="text-sm font-bold text-slate-800">Catatan Umum:</p>
-              <p className="text-base italic text-slate-700">{transaction.general_note}</p>
+          {generalNote && (
+            <div className="border-b border-dashed py-4">
+              <p className="text-base font-black text-red-600">
+                CATATAN PESANAN
+              </p>
+              <p className="mt-2 rounded-lg bg-red-50 p-3 text-sm font-black leading-relaxed text-slate-900">
+                {generalNote}
+              </p>
             </div>
           )}
 
-          {/* Daftar Item */}
-          <div className="border-b border-dashed py-3">
-            <p className="mb-2 text-sm font-bold text-slate-800">Detail Pesanan:</p>
-            <div className="space-y-4">
-              {transaction.transaction_items.map((item) => {
-                const extras = item.extras || [];
-                const hasItemNote = item.notes && item.notes.trim() !== "";
+          <div className="border-b border-dashed py-4">
+            {transaction.transaction_items.map((item) => {
+              const extras = item.extras || [];
 
-                return (
-                  <div key={item.id} className="border-b border-gray-100 pb-3 last:border-0">
-                    <div className="flex justify-between items-baseline gap-2">
-                      <span className="text-lg font-bold text-slate-900">
-                        {item.product_name}
-                      </span>
-                      <span className="text-base font-semibold text-orange-600">
-                        x{item.qty}
-                      </span>
-                    </div>
-
-                    {item.sauce_option && (
-                      <div className="mt-1 text-sm text-slate-700">
-                        🔥 Saus: <span className="font-semibold">{item.sauce_option}</span>
-                      </div>
-                    )}
-
-                    {extras.length > 0 && (
-                      <div className="mt-1 text-sm text-slate-700">
-                        ➕ Extra:{" "}
-                        {extras.map((extra) => extra.name).join(", ")}
-                      </div>
-                    )}
-
-                    {hasItemNote && (
-                      <div className="mt-1 text-sm italic text-blue-700">
-                        📝 Catatan: {item.notes}
-                      </div>
-                    )}
+              return (
+                <div key={item.id} className="mb-5 last:mb-0">
+                  <div className="flex justify-between gap-4">
+                    <p className="text-lg font-black text-slate-900">
+                      {item.qty}x {item.product_name}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
+
+                  {item.sauce_option && (
+                    <p className="mt-1 text-sm font-bold text-slate-700">
+                      Saus: {item.sauce_option}
+                    </p>
+                  )}
+
+                  {extras.length > 0 && (
+                    <div className="mt-1 text-sm text-slate-700">
+                      <p className="font-bold">Extra:</p>
+                      <ul className="ml-4 list-disc">
+                        {extras.map((extra) => (
+                          <li key={extra.id}>{extra.name}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {item.notes && (
+                    <p className="mt-2 rounded-lg bg-slate-100 p-2 text-sm font-bold text-slate-700">
+                      Catatan item: {item.notes}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
-          {/* Footer */}
-          <div className="pt-3 text-center text-xs text-slate-500">
-            ✨ Mohon segera disiapkan ✨
+          <div className="pt-4 text-center text-xs font-bold text-slate-500">
+            <p>Untuk dapur. Tidak diberikan ke konsumen.</p>
           </div>
         </section>
       </div>

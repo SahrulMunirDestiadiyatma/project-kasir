@@ -43,6 +43,12 @@ type Transaction = {
   cashier_id?: number | null;
   cashier_name?: string | null;
   created_at: string;
+  order_source?: string | null;
+  order_status?: string | null;
+  delivery_method?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  completed_at?: string | null;
   transaction_items: TransactionItem[];
 };
 
@@ -57,14 +63,6 @@ type CashierSummary = {
   cashier_name: string;
   transactions: number;
   total: number;
-};
-
-type SidebarItem = {
-  href: string;
-  icon: string;
-  label: string;
-  active?: boolean;
-  ownerOnly?: boolean;
 };
 
 function formatRupiah(value: number) {
@@ -101,6 +99,32 @@ function getDateRange(startDateValue: string, endDateValue: string) {
   };
 }
 
+function isOnlineTransaction(trx: Transaction) {
+  return trx.order_source === "online";
+}
+
+function getOnlineStatus(trx: Transaction) {
+  return trx.order_status || "menunggu konfirmasi";
+}
+
+function isCountedAsSales(trx: Transaction) {
+  if (!isOnlineTransaction(trx)) return true;
+
+  return getOnlineStatus(trx) === "selesai";
+}
+
+function getStatusLabel(status: string) {
+  if (status === "selesai") return "Selesai";
+  if (status === "sedang diproses") return "Sedang Diproses";
+  return "Menunggu Konfirmasi";
+}
+
+function getStatusBadgeClass(status: string) {
+  if (status === "selesai") return "bg-green-100 text-green-700";
+  if (status === "sedang diproses") return "bg-yellow-100 text-yellow-700";
+  return "bg-red-100 text-red-700";
+}
+
 export default function RekapHarianPage() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [users, setUsers] = useState<EmployeeUser[]>([]);
@@ -110,7 +134,6 @@ export default function RekapHarianPage() {
   const [selectedCashier, setSelectedCashier] = useState("semua");
   const [loading, setLoading] = useState(true);
   const [userLoading, setUserLoading] = useState(true);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const fetchCurrentUser = async () => {
     setUserLoading(true);
@@ -175,6 +198,7 @@ export default function RekapHarianPage() {
     let query = supabase
       .from("transactions")
       .select("*, transaction_items(*)")
+      .is("deleted_at", null)
       .gte("created_at", range.start)
       .lte("created_at", range.end)
       .order("created_at", { ascending: false });
@@ -227,21 +251,45 @@ export default function RekapHarianPage() {
     });
   }, [transactions, selectedCashier]);
 
-  const totalTransactions = filteredTransactions.length;
+  const countedTransactions = useMemo(() => {
+    return filteredTransactions.filter(isCountedAsSales);
+  }, [filteredTransactions]);
 
-  const totalSales = filteredTransactions.reduce((sum, trx) => {
+  const onlineTransactions = useMemo(() => {
+    return filteredTransactions.filter(isOnlineTransaction);
+  }, [filteredTransactions]);
+
+  const onlineNewOrders = useMemo(() => {
+    return onlineTransactions.filter(
+      (trx) => getOnlineStatus(trx) === "menunggu konfirmasi"
+    );
+  }, [onlineTransactions]);
+
+  const onlineProcessingOrders = useMemo(() => {
+    return onlineTransactions.filter(
+      (trx) => getOnlineStatus(trx) === "sedang diproses"
+    );
+  }, [onlineTransactions]);
+
+  const onlineCompletedOrders = useMemo(() => {
+    return onlineTransactions.filter((trx) => getOnlineStatus(trx) === "selesai");
+  }, [onlineTransactions]);
+
+  const totalTransactions = countedTransactions.length;
+
+  const totalSales = countedTransactions.reduce((sum, trx) => {
     return sum + Number(trx.total || 0);
   }, 0);
 
-  const totalPaid = filteredTransactions.reduce((sum, trx) => {
+  const totalPaid = countedTransactions.reduce((sum, trx) => {
     return sum + Number(trx.paid_amount || 0);
   }, 0);
 
-  const totalChange = filteredTransactions.reduce((sum, trx) => {
+  const totalChange = countedTransactions.reduce((sum, trx) => {
     return sum + Number(trx.change_amount || 0);
   }, 0);
 
-  const totalItems = filteredTransactions.reduce((sum, trx) => {
+  const totalItems = countedTransactions.reduce((sum, trx) => {
     const items = trx.transaction_items || [];
 
     const itemQty = items.reduce((itemSum, item) => {
@@ -262,7 +310,7 @@ export default function RekapHarianPage() {
       lainnya: 0,
     };
 
-    filteredTransactions.forEach((trx) => {
+    countedTransactions.forEach((trx) => {
       const method = trx.payment_method || "lainnya";
 
       if (method === "cash") result.cash += Number(trx.total || 0);
@@ -272,12 +320,12 @@ export default function RekapHarianPage() {
     });
 
     return result;
-  }, [filteredTransactions]);
+  }, [countedTransactions]);
 
   const productSummary = useMemo(() => {
     const map = new Map<string, ProductSummary>();
 
-    filteredTransactions.forEach((trx) => {
+    countedTransactions.forEach((trx) => {
       trx.transaction_items?.forEach((item) => {
         const current = map.get(item.product_name) || {
           product_name: item.product_name,
@@ -293,14 +341,15 @@ export default function RekapHarianPage() {
     });
 
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [filteredTransactions]);
+  }, [countedTransactions]);
 
   const cashierSummary = useMemo(() => {
     const map = new Map<string, CashierSummary>();
 
-    filteredTransactions.forEach((trx) => {
-      const id = trx.cashier_id ? String(trx.cashier_id) : "tanpa-kasir";
-      const name = trx.cashier_name || "Kasir lama";
+    countedTransactions.forEach((trx) => {
+      const source = trx.order_source || "pos";
+      const id = source === "online" ? "online" : trx.cashier_id ? String(trx.cashier_id) : "tanpa-kasir";
+      const name = source === "online" ? "Pesanan Online" : trx.cashier_name || "Kasir lama";
 
       const current = map.get(id) || {
         cashier_id: id,
@@ -316,7 +365,7 @@ export default function RekapHarianPage() {
     });
 
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [filteredTransactions]);
+  }, [countedTransactions]);
 
   const handleRefresh = () => {
     fetchTransactions(startDate, endDate, currentUser);
@@ -352,67 +401,24 @@ export default function RekapHarianPage() {
     setEndDate(today);
   };
 
-  const sidebarItems: SidebarItem[] = [
-    { href: "/", icon: "⌂", label: "Dashboard" },
-    { href: "/", icon: "□", label: "Kasir" },
-    { href: "/riwayat", icon: "◈", label: "Riwayat" },
-    { href: "/produk", icon: "▣", label: "Produk" },
-    { href: "/rekap/harian", icon: "↗", label: "Analytics", active: true },
-    { href: "/pengaturan/pegawai", icon: "◌", label: "Pegawai", ownerOnly: true },
-    { href: "/pengaturan/invoice", icon: "⚙", label: "Pengaturan" },
-  ];
-
-  const visibleSidebarItems = sidebarItems.filter((item) => {
-    if (item.ownerOnly) return currentUser?.role === "owner";
-    if (currentUser?.role === "kasir") {
-      return item.href === "/" || item.href === "/rekap/harian";
-    }
-    return true;
-  });
-
   return (
     <main className="min-h-screen bg-[#f8fafc] text-slate-900">
-     
-      {/* Tombol toggle sidebar untuk desktop saat sidebar tertutup */}
-      {!sidebarOpen && (
-        <button
-          onClick={() => setSidebarOpen(true)}
-          className="fixed left-4 top-6 z-50 hidden h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-xl text-white shadow-lg shadow-blue-200 lg:flex"
-          title="Tampilkan sidebar"
-        >
-          ☰
-        </button>
-      )}
-
-      {/* Konten Utama */}
-      <section
-        className={`min-h-screen transition-all duration-300 ${
-          sidebarOpen ? "lg:pl-28" : "lg:pl-0"
-        }`}
-      >
+      <section className="min-h-screen">
         <div className="mx-auto max-w-[1740px] px-6 py-8 lg:px-12">
-          {/* Header */}
           <header className="mb-8 flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
             <div>
               <p className="mb-3 text-sm font-semibold uppercase tracking-[0.22em] text-blue-600">
                 REKAP PENJUALAN
               </p>
               <h1 className="text-4xl font-black tracking-tight text-slate-900 md:text-5xl">
-                Dashboard Analitycs
+                Dashboard Analytics
               </h1>
               <p className="mt-4 text-lg text-slate-500">
-                Lihat transaksi berdasarkan rentang tanggal dan kasir.
+                Penjualan dihitung dari transaksi POS dan pesanan online yang sudah selesai.
               </p>
             </div>
 
             <div className="flex flex-wrap gap-4">
-              <button
-                onClick={() => setSidebarOpen((prev) => !prev)}
-                className="rounded-2xl border border-slate-200 bg-white px-6 py-4 text-sm font-bold text-slate-700 shadow-sm transition hover:border-blue-200 hover:text-blue-600 lg:hidden"
-              >
-                Menu
-              </button>
-
               <Link
                 href="/"
                 className="rounded-2xl border border-slate-200 bg-white px-8 py-4 text-base font-bold text-slate-800 shadow-sm transition hover:border-blue-200 hover:text-blue-600"
@@ -429,7 +435,6 @@ export default function RekapHarianPage() {
             </div>
           </header>
 
-          {/* Filter Card */}
           <section className="mb-7 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-6 flex flex-wrap gap-3">
               <button
@@ -464,6 +469,7 @@ export default function RekapHarianPage() {
                   className="h-16 w-full rounded-2xl border border-slate-200 bg-white px-6 text-lg font-medium text-slate-800 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
                 />
               </div>
+
               <div>
                 <label className="mb-3 block text-sm font-semibold text-slate-500">
                   Tanggal Akhir
@@ -475,6 +481,7 @@ export default function RekapHarianPage() {
                   className="h-16 w-full rounded-2xl border border-slate-200 bg-white px-6 text-lg font-medium text-slate-800 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
                 />
               </div>
+
               <div>
                 <label className="mb-3 block text-sm font-semibold text-slate-500">
                   Filter Kasir
@@ -493,6 +500,7 @@ export default function RekapHarianPage() {
                   ))}
                 </select>
               </div>
+
               <div className="flex items-end">
                 <button
                   onClick={handleRefresh}
@@ -510,7 +518,6 @@ export default function RekapHarianPage() {
             </div>
           ) : (
             <>
-              {/* 4 Card Statistik */}
               <section className="mb-7 grid gap-6 md:grid-cols-2 xl:grid-cols-4">
                 <div className="relative overflow-hidden rounded-3xl border border-blue-100 bg-blue-50 p-7 shadow-sm">
                   <div className="absolute -bottom-10 right-0 h-28 w-56 rounded-tl-full bg-blue-100/60" />
@@ -581,7 +588,44 @@ export default function RekapHarianPage() {
                 </div>
               </section>
 
-              {/* 3 Card: Metode Pembayaran, Ringkasan Kas, Performa Kasir */}
+              <section className="mb-7 grid gap-6 md:grid-cols-3">
+                <div className="rounded-3xl border border-red-100 bg-red-50 p-6 shadow-sm">
+                  <p className="text-base font-bold text-red-700">
+                    Pesanan Online Baru
+                  </p>
+                  <p className="mt-2 text-4xl font-black text-red-700">
+                    {onlineNewOrders.length}
+                  </p>
+                  <p className="mt-2 text-sm text-red-700/80">
+                    Belum dihitung sebagai penjualan.
+                  </p>
+                </div>
+
+                <div className="rounded-3xl border border-yellow-100 bg-yellow-50 p-6 shadow-sm">
+                  <p className="text-base font-bold text-yellow-700">
+                    Sedang Diproses
+                  </p>
+                  <p className="mt-2 text-4xl font-black text-yellow-700">
+                    {onlineProcessingOrders.length}
+                  </p>
+                  <p className="mt-2 text-sm text-yellow-700/80">
+                    Belum dihitung sebagai penjualan.
+                  </p>
+                </div>
+
+                <div className="rounded-3xl border border-green-100 bg-green-50 p-6 shadow-sm">
+                  <p className="text-base font-bold text-green-700">
+                    Online Selesai
+                  </p>
+                  <p className="mt-2 text-4xl font-black text-green-700">
+                    {onlineCompletedOrders.length}
+                  </p>
+                  <p className="mt-2 text-sm text-green-700/80">
+                    Sudah masuk total penjualan.
+                  </p>
+                </div>
+              </section>
+
               <section className="mb-7 grid gap-6 xl:grid-cols-[1fr_1fr_1.1fr]">
                 <div className="rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
                   <div className="mb-7 flex items-center gap-4">
@@ -672,7 +716,7 @@ export default function RekapHarianPage() {
 
                   {cashierSummary.length === 0 ? (
                     <p className="rounded-2xl bg-slate-50 p-5 text-slate-500">
-                      Belum ada transaksi.
+                      Belum ada transaksi yang dihitung.
                     </p>
                   ) : (
                     <div className="space-y-4">
@@ -699,7 +743,6 @@ export default function RekapHarianPage() {
                 </div>
               </section>
 
-              {/* Produk Terjual */}
               <section className="mb-7 rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
                 <h2 className="mb-6 text-2xl font-black text-slate-900">
                   Produk Terjual
@@ -707,7 +750,7 @@ export default function RekapHarianPage() {
 
                 {productSummary.length === 0 ? (
                   <p className="rounded-2xl bg-slate-50 p-5 text-slate-500">
-                    Belum ada produk terjual.
+                    Belum ada produk terjual dari transaksi yang dihitung.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -742,90 +785,176 @@ export default function RekapHarianPage() {
                 )}
               </section>
 
-              {/* Detail Transaksi */}
+              {(onlineNewOrders.length > 0 || onlineProcessingOrders.length > 0) && (
+                <section className="mb-7 rounded-3xl border border-yellow-200 bg-yellow-50 p-7 shadow-sm">
+                  <div className="mb-5 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                    <div>
+                      <h2 className="text-2xl font-black text-slate-900">
+                        Pesanan Online Belum Masuk Penjualan
+                      </h2>
+                      <p className="text-sm text-slate-600">
+                        Pesanan ini belum dihitung sampai statusnya menjadi selesai.
+                      </p>
+                    </div>
+                    <Link
+                      href="/pesanan-online"
+                      className="w-fit rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-700"
+                    >
+                      Buka Pesanan Online
+                    </Link>
+                  </div>
+
+                  <div className="space-y-3">
+                    {[...onlineNewOrders, ...onlineProcessingOrders].map((trx) => {
+                      const status = getOnlineStatus(trx);
+
+                      return (
+                        <div
+                          key={trx.id}
+                          className="rounded-2xl border border-yellow-100 bg-white p-4"
+                        >
+                          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                            <div>
+                              <p className="font-black text-slate-900">
+                                {trx.invoice_no}
+                              </p>
+                              <p className="mt-1 text-sm text-slate-500">
+                                {formatDateTime(trx.created_at)} · {trx.customer_name || "Konsumen"}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-3 py-1 text-xs font-black ${getStatusBadgeClass(status)}`}
+                              >
+                                {getStatusLabel(status)}
+                              </span>
+                              <span className="font-black text-slate-900">
+                                {formatRupiah(trx.total)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               <section className="rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
                 <h2 className="mb-6 text-2xl font-black text-slate-900">
-                  Detail Transaksi
+                  Detail Transaksi Terhitung
                 </h2>
 
-                {filteredTransactions.length === 0 ? (
+                {countedTransactions.length === 0 ? (
                   <p className="rounded-2xl bg-slate-50 p-5 text-slate-500">
-                    Belum ada transaksi pada rentang tanggal ini.
+                    Belum ada transaksi yang dihitung pada rentang tanggal ini.
                   </p>
                 ) : (
                   <div className="space-y-4">
-                    {filteredTransactions.map((trx) => (
-                      <div
-                        key={trx.id}
-                        className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
-                      >
-                        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                          <div>
-                            <p className="text-lg font-black text-slate-900">
-                              {trx.invoice_no}
-                            </p>
-                            <p className="mt-1 text-sm text-slate-500">
-                              {formatDateTime(trx.created_at)}
-                            </p>
-                            <p className="mt-2 text-sm text-slate-500">
-                              Kasir:{" "}
-                              <span className="font-bold text-slate-900">
-                                {trx.cashier_name || "Kasir lama"}
-                              </span>
-                            </p>
-                          </div>
+                    {countedTransactions.map((trx) => {
+                      const online = isOnlineTransaction(trx);
+                      const status = getOnlineStatus(trx);
 
-                          <div className="text-left xl:text-right">
-                            <p className="text-2xl font-black text-blue-600">
-                              {formatRupiah(trx.total)}
-                            </p>
-                            <p className="mt-1 text-sm font-bold uppercase text-slate-400">
-                              {trx.payment_method}
-                            </p>
-                            <Link
-                              href={`/struk/${trx.id}`}
-                              className="mt-3 inline-block rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-700"
-                            >
-                              Lihat Struk
-                            </Link>
-                          </div>
-                        </div>
-
-                        <div className="mt-5 grid gap-3 xl:grid-cols-2">
-                          {trx.transaction_items?.map((item) => (
-                            <div
-                              key={item.id}
-                              className="rounded-2xl bg-slate-50 p-4 text-sm"
-                            >
-                              <div className="flex justify-between gap-4">
-                                <div>
-                                  <p className="font-black text-slate-800">
-                                    {item.product_name}
-                                  </p>
-                                  <p className="mt-1 text-slate-500">
-                                    {item.qty} x {formatRupiah(item.price)}
-                                  </p>
-                                  {item.sauce_option && (
-                                    <p className="mt-1 text-xs font-bold text-blue-600">
-                                      Saus: {item.sauce_option}
-                                    </p>
-                                  )}
-                                  {item.extras && item.extras.length > 0 && (
-                                    <p className="mt-1 text-xs font-bold text-orange-500">
-                                      Extra:{" "}
-                                      {item.extras.map((extra) => extra.name).join(", ")}
-                                    </p>
-                                  )}
-                                </div>
-                                <p className="font-black text-slate-900">
-                                  {formatRupiah(item.subtotal)}
+                      return (
+                        <div
+                          key={trx.id}
+                          className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
+                        >
+                          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-lg font-black text-slate-900">
+                                  {trx.invoice_no}
                                 </p>
+
+                                {online && (
+                                  <span className="rounded-full bg-slate-900 px-3 py-1 text-xs font-black text-white">
+                                    Pesanan Online
+                                  </span>
+                                )}
+
+                                {online && (
+                                  <span
+                                    className={`rounded-full px-3 py-1 text-xs font-black ${getStatusBadgeClass(status)}`}
+                                  >
+                                    {getStatusLabel(status)}
+                                  </span>
+                                )}
                               </div>
+
+                              <p className="mt-1 text-sm text-slate-500">
+                                {formatDateTime(trx.created_at)}
+                              </p>
+
+                              <p className="mt-2 text-sm text-slate-500">
+                                {online ? "Sumber" : "Kasir"}: {" "}
+                                <span className="font-bold text-slate-900">
+                                  {online ? "Self Order" : trx.cashier_name || "Kasir lama"}
+                                </span>
+                              </p>
+
+                              {online && trx.customer_name && (
+                                <p className="mt-1 text-sm text-slate-500">
+                                  Konsumen: {" "}
+                                  <span className="font-bold text-slate-900">
+                                    {trx.customer_name}
+                                  </span>
+                                </p>
+                              )}
                             </div>
-                          ))}
+
+                            <div className="text-left xl:text-right">
+                              <p className="text-2xl font-black text-blue-600">
+                                {formatRupiah(trx.total)}
+                              </p>
+                              <p className="mt-1 text-sm font-bold uppercase text-slate-400">
+                                {trx.payment_method}
+                              </p>
+                              <Link
+                                href={`/struk/${trx.id}`}
+                                className="mt-3 inline-block rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-700"
+                              >
+                                Lihat Struk
+                              </Link>
+                            </div>
+                          </div>
+
+                          <div className="mt-5 grid gap-3 xl:grid-cols-2">
+                            {trx.transaction_items?.map((item) => (
+                              <div
+                                key={item.id}
+                                className="rounded-2xl bg-slate-50 p-4 text-sm"
+                              >
+                                <div className="flex justify-between gap-4">
+                                  <div>
+                                    <p className="font-black text-slate-800">
+                                      {item.product_name}
+                                    </p>
+                                    <p className="mt-1 text-slate-500">
+                                      {item.qty} x {formatRupiah(item.price)}
+                                    </p>
+                                    {item.sauce_option && (
+                                      <p className="mt-1 text-xs font-bold text-blue-600">
+                                        Saus: {item.sauce_option}
+                                      </p>
+                                    )}
+                                    {item.extras && item.extras.length > 0 && (
+                                      <p className="mt-1 text-xs font-bold text-orange-500">
+                                        Extra: {" "}
+                                        {item.extras.map((extra) => extra.name).join(", ")}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <p className="font-black text-slate-900">
+                                    {formatRupiah(item.subtotal)}
+                                  </p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
